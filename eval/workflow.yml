@@ -1,0 +1,174 @@
+# A template: copy it to .github/workflows/eval.yml to turn it on (a push that adds a workflow needs a token with
+# the workflow scope, which is why it is not there already). See eval/README.md, "The workflow".
+#
+# How often an agent gets Box Kite right first time (AI7): every task in eval/tasks.mjs, asked of each model in
+# three arms, graded by the type checker, check_styles, a sandboxed render and the task's checks — no model as judge.
+#
+# Four jobs, so the model-written code never shares a runner with a key or a write token:
+#   keys      prints a notice and stops the run when no API key secret is set, so a fork stays green
+#   generate  has the keys and a read-only token; it asks the models and uploads the answers
+#   grade     has no secret and a read-only token; it grades the answers in a read-only checkout, each one in a
+#             sandboxed process (no network, no writes, a time limit), and uploads the results
+#   publish   has the write token and runs none of the answers; it checks the results are the whole matrix
+#             (every model, arm, task and sample) and opens a pull request changing eval/results.json
+# EVAL_MODELS and EVAL_TOKEN_LIMIT are repository variables; see eval/README.md.
+name: AI eval
+
+on:
+  workflow_dispatch:
+    inputs:
+      models:
+        description: 'provider:model pairs, comma-separated (empty: the EVAL_MODELS variable, then the default)'
+        required: false
+      tasks:
+        description: 'Task ids, comma-separated (empty: all). A subset is graded for diagnosis and never published.'
+        required: false
+      samples:
+        description: 'Answers per task, model and arm'
+        required: false
+        default: '1'
+  schedule:
+    # Monthly: often enough to follow a release, rarely enough to stay inside a budget.
+    - cron: '0 6 1 * *'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ai-eval
+  cancel-in-progress: false
+
+jobs:
+  keys:
+    runs-on: ubuntu-latest
+    outputs:
+      run: ${{ steps.keys.outputs.run }}
+    steps:
+      - name: Look for the API keys
+        id: keys
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+        run: |
+          if [ -z "$ANTHROPIC_API_KEY" ] && [ -z "$OPENAI_API_KEY" ]; then
+            echo "::notice title=AI eval skipped::No ANTHROPIC_API_KEY or OPENAI_API_KEY secret is set, so no model was asked. Add both to run the eval."
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  generate:
+    needs: keys
+    if: needs.keys.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: '.nvmrc'
+      - run: npm ci
+      # The MCP arm speaks to the server built from this commit, the one the results are published against.
+      - run: npm run build:mcp
+      - name: Ask the models
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          EVAL_MODELS: ${{ inputs.models || vars.EVAL_MODELS }}
+          EVAL_TOKEN_LIMIT: ${{ vars.EVAL_TOKEN_LIMIT }}
+          TASKS: ${{ inputs.tasks }}
+          SAMPLES: ${{ inputs.samples || '1' }}
+        run: node eval/run.mjs generate --out eval/.work/run --samples "$SAMPLES" ${TASKS:+--tasks "$TASKS"}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: answers
+          path: eval/.work/run
+          retention-days: 7
+          if-no-files-found: error
+
+  grade:
+    needs: generate
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    # No secret is named in this job, and its token can only read.
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: '.nvmrc'
+      - run: npm ci
+      - uses: actions/download-artifact@v4
+        with:
+          name: answers
+          path: eval/.work/run
+      # Read-only from here, but for the run's own directory, where the grader writes its bundles and results.
+      - name: Make the checkout read-only
+        run: |
+          chmod -R a-w "$GITHUB_WORKSPACE"
+          chmod -R u+w "$GITHUB_WORKSPACE/eval/.work"
+      - name: Grade the answers
+        run: env -i PATH="$PATH" HOME="$HOME" CI=true node eval/run.mjs grade --in eval/.work/run
+      - uses: actions/upload-artifact@v4
+        with:
+          name: results
+          path: eval/.work/run/results.json
+          retention-days: 30
+          if-no-files-found: error
+      # The compiler's and the answers' own words, for diagnosis only; never committed.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: diagnostics
+          path: eval/.work/run/diagnostics.json
+          retention-days: 7
+
+  publish:
+    needs: grade
+    # A task subset is for diagnosis: it stops at the graded artifacts.
+    if: inputs.tasks == ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: '.nvmrc'
+      - run: npm ci
+      - uses: actions/download-artifact@v4
+        with:
+          name: results
+          path: eval/.work/run
+      # Refuses a partial run (a missing model, arm, task or sample) and writes every message again from its code.
+      - name: Check the run is complete
+        run: node eval/run.mjs publish --in eval/.work/run
+      - name: Propose the results
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if git diff --quiet -- eval/results.json; then
+            echo "eval/results.json is unchanged."
+            exit 0
+          fi
+          branch="eval/results-$(date -u +%Y-%m-%d)-${GITHUB_RUN_ID}"
+          body="The numbers from [run ${GITHUB_RUN_ID}](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}), for /ai-eval. Only eval/results.json changes; no generated code or transcript is committed."
+          git config user.name "github-actions[bot]"
+          git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
+          git checkout -b "$branch"
+          git add eval/results.json
+          git commit -m "AI eval: results of run ${GITHUB_RUN_ID}"
+          git push "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "$branch"
+          gh pr create --base main --head "$branch" --title "AI eval results, $(date -u +%Y-%m-%d)" --body "$body" --label "no release note" ||
+            gh pr create --base main --head "$branch" --title "AI eval results, $(date -u +%Y-%m-%d)" --body "$body"

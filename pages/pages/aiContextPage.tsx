@@ -71,6 +71,14 @@ export default function AiContextPage() {
                 description="A value this library refuses writes no CSS and says nothing about it, which is right and is invisible. The MCP server runs the real engine so the answer to “did that work?” is measured rather than recalled."
               />
             </Grid3>
+            <Box mt={6}>
+              Whether it works is measured too: the{' '}
+              <SiteLink to="/ai-eval" {...linkStyles}>
+                AI eval
+              </SiteLink>{' '}
+              asks each model the same tasks bare, with the skill and with the MCP server, and publishes how often each gets them right
+              first time.
+            </Box>
           </Section>
 
           <Section id="setup" title="Every route, by hand">
