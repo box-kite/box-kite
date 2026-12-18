@@ -12,3 +12,4 @@ coverage
 examples/vanilla/dist
 .playwright-mcp
 supabase/.temp
+eval/.work

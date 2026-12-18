@@ -81,6 +81,13 @@ export const siteRoutes = [
       'Set up Claude Code, Cursor, Copilot or Codex in one command: the rules, every prop and an MCP server that checks each style against the real engine. No API key.',
   },
   {
+    path: '/ai-eval',
+    name: 'AI eval',
+    title: 'How often AI agents get Box Kite right first time — AI eval',
+    description:
+      'Tasks asked of each model bare, with the skill and with the MCP server, graded by type-check, render and the engine itself. pass@1 per model and arm.',
+  },
+  {
     path: '/registry',
     name: 'shadcn registry',
     title: 'Install React blocks with the shadcn CLI — Box Kite',

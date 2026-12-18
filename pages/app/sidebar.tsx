@@ -50,6 +50,7 @@ import {
   SquareStack,
   Sun,
   Table,
+  Target,
   TextCursor,
   TextCursorInput,
   ToggleLeft,
@@ -244,6 +245,9 @@ export default function Sidebar({ onClose, onSearch }: SidebarProps) {
 
         {/* What a model does at runtime, as opposed to what it writes — which is the highlighted link above. */}
         <MenuSection label="Working with AI" defaultOpen>
+          <MenuItem to="/ai-eval" icon={<Target />}>
+            AI eval
+          </MenuItem>
           <MenuItem to="/generative-ui" icon={<WandSparkles />}>
             Generative UI
           </MenuItem>

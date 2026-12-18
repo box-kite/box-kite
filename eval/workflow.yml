@@ -1,0 +1,106 @@
+# A template: copy it to .github/workflows/eval.yml to turn it on (a push that adds a workflow needs a token with
+# the workflow scope, which is why it is not there already). See eval/README.md, "The workflow".
+#
+# How often an agent gets Box Kite right first time (AI7): every task in eval/tasks.mjs, asked of each model in
+# three arms, graded by the type checker, a server render and the engine's own verdicts — no model as judge.
+#
+# It needs ANTHROPIC_API_KEY and/or OPENAI_API_KEY as repository secrets. With neither it prints a notice and
+# succeeds, so a fork or a run before the secrets exist stays green. EVAL_MODELS and EVAL_TOKEN_LIMIT are
+# repository variables; see eval/README.md. The results arrive as a pull request changing eval/results.json.
+name: AI eval
+
+on:
+  workflow_dispatch:
+    inputs:
+      models:
+        description: 'provider:model pairs, comma-separated (empty: the EVAL_MODELS variable, then the default)'
+        required: false
+      tasks:
+        description: 'Task ids, comma-separated (empty: all)'
+        required: false
+      samples:
+        description: 'Answers per task, model and arm'
+        required: false
+        default: '1'
+  schedule:
+    # Monthly: often enough to follow a release, rarely enough to stay inside a budget.
+    - cron: '0 6 1 * *'
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: ai-eval
+  cancel-in-progress: false
+
+jobs:
+  eval:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: Look for the API keys
+        id: keys
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+        run: |
+          if [ -z "$ANTHROPIC_API_KEY" ] && [ -z "$OPENAI_API_KEY" ]; then
+            echo "::notice title=AI eval skipped::No ANTHROPIC_API_KEY or OPENAI_API_KEY secret is set, so no model was asked. Add one to run the eval."
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      # No credentials left in .git/config: the grading step runs model-written code.
+      - uses: actions/checkout@v4
+        if: steps.keys.outputs.run == 'true'
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        if: steps.keys.outputs.run == 'true'
+        with:
+          node-version-file: '.nvmrc'
+      - if: steps.keys.outputs.run == 'true'
+        run: npm ci
+      # The MCP arm speaks to the server built from this commit, the one the results are published against.
+      - if: steps.keys.outputs.run == 'true'
+        run: npm run build:mcp
+
+      - name: Ask the models
+        if: steps.keys.outputs.run == 'true'
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          EVAL_MODELS: ${{ inputs.models || vars.EVAL_MODELS }}
+          EVAL_TOKEN_LIMIT: ${{ vars.EVAL_TOKEN_LIMIT }}
+          TASKS: ${{ inputs.tasks }}
+          SAMPLES: ${{ inputs.samples || '1' }}
+        run: node eval/run.mjs generate --out eval/.work/run --samples "$SAMPLES" ${TASKS:+--tasks "$TASKS"}
+
+      # A step of its own with no secret in its environment, since it renders what the models wrote.
+      - name: Grade the answers
+        if: steps.keys.outputs.run == 'true' && hashFiles('eval/.work/run/manifest.json') != ''
+        run: node eval/run.mjs grade --in eval/.work/run
+
+      - name: Propose the results
+        if: steps.keys.outputs.run == 'true' && hashFiles('eval/.work/run/manifest.json') != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if git diff --quiet -- eval/results.json; then
+            echo "eval/results.json is unchanged."
+            exit 0
+          fi
+          branch="eval/results-$(date -u +%Y-%m-%d)-${GITHUB_RUN_ID}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
+          git checkout -b "$branch"
+          git add eval/results.json
+          git commit -m "AI eval: results of run ${GITHUB_RUN_ID}"
+          git push "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "$branch"
+          gh pr create --base main --head "$branch" --title "AI eval results, $(date -u +%Y-%m-%d)" \
+            --body "The numbers from [run ${GITHUB_RUN_ID}](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}), for /ai-eval. Only eval/results.json changes; no generated code or transcript is committed." \
+            --label "no release note" || gh pr create --base main --head "$branch" --title "AI eval results, $(date -u +%Y-%m-%d)" \
+            --body "The numbers from [run ${GITHUB_RUN_ID}](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}), for /ai-eval. Only eval/results.json changes."

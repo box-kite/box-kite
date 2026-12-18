@@ -114,6 +114,8 @@
     "check:types": "node scripts/check-published-types.mjs",
     "check:package": "publint dist && attw --pack dist --ignore-rules false-esm cjs-resolves-to-esm internal-resolution-error && publint dist-core && attw --pack dist-core --ignore-rules false-esm cjs-resolves-to-esm internal-resolution-error && publint dist-mcp && publint dist-create",
     "bench": "node bench/run.mjs",
+    "eval": "node eval/run.mjs",
+    "eval:reference": "node eval/run.mjs reference",
     "compare": "node dev/compare/report.mjs",
     "compare:tailwind": "node dev/compare/report.mjs tailwind",
     "compare:radix": "node dev/compare/report.mjs radix",
