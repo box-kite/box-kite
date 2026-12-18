@@ -1,14 +1,16 @@
 /**
  * The two model APIs, over `fetch` so the harness installs no SDK. Each `converse` runs one task to the end:
  * the model may call tools (the skill's references, or the MCP server's six) for up to `MAX_TURNS` rounds, and
- * the last text it writes is the answer. Sampling is each API's default, so pass@1 is what a user gets.
+ * the last text it writes is the answer. Sampling is each API's default, so pass@1 is what a user gets. The
+ * run's token budget is checked before every request and charged after every response.
  */
 
 export const MAX_TURNS = 8;
 const MAX_OUTPUT_TOKENS = 8000;
 
 /** @typedef {{ name: string, description: string, inputSchema: object }} Tool */
-/** @typedef {{ system: string, prompt: string, tools: Tool[], callTool: (name: string, input: object) => Promise<string> }} Conversation */
+/** @typedef {{ check: () => void, charge: (tokens: number) => void }} Budget */
+/** @typedef {{ system: string, prompt: string, tools: Tool[], callTool: (name: string, input: object) => Promise<string>, budget?: Budget }} Conversation */
 /** @typedef {{ text: string, toolCalls: number, inputTokens: number, outputTokens: number }} Answer */
 
 export const PROVIDERS = {
@@ -37,11 +39,12 @@ async function post(url, headers, body) {
 }
 
 /** @param {string} model @param {Conversation} conversation @returns {Promise<Answer>} */
-async function converseAnthropic(model, { system, prompt, tools, callTool }) {
+async function converseAnthropic(model, { system, prompt, tools, callTool, budget }) {
   const messages = [{ role: 'user', content: prompt }];
   const answer = { text: '', toolCalls: 0, inputTokens: 0, outputTokens: 0 };
 
   for (let turn = 0; turn < MAX_TURNS; turn += 1) {
+    budget?.check();
     const response = await post(
       'https://api.anthropic.com/v1/messages',
       { 'x-api-key': process.env.ANTHROPIC_API_KEY, 'anthropic-version': '2023-06-01' },
@@ -57,6 +60,7 @@ async function converseAnthropic(model, { system, prompt, tools, callTool }) {
     );
     answer.inputTokens += response.usage?.input_tokens ?? 0;
     answer.outputTokens += response.usage?.output_tokens ?? 0;
+    budget?.charge((response.usage?.input_tokens ?? 0) + (response.usage?.output_tokens ?? 0));
     answer.text = response.content
       .filter((block) => block.type === 'text')
       .map((block) => block.text)
@@ -78,7 +82,7 @@ async function converseAnthropic(model, { system, prompt, tools, callTool }) {
 }
 
 /** @param {string} model @param {Conversation} conversation @returns {Promise<Answer>} */
-async function converseOpenAI(model, { system, prompt, tools, callTool }) {
+async function converseOpenAI(model, { system, prompt, tools, callTool, budget }) {
   const messages = [
     { role: 'system', content: system },
     { role: 'user', content: prompt },
@@ -86,6 +90,7 @@ async function converseOpenAI(model, { system, prompt, tools, callTool }) {
   const answer = { text: '', toolCalls: 0, inputTokens: 0, outputTokens: 0 };
 
   for (let turn = 0; turn < MAX_TURNS; turn += 1) {
+    budget?.check();
     const response = await post(
       'https://api.openai.com/v1/chat/completions',
       { authorization: `Bearer ${process.env.OPENAI_API_KEY}` },
@@ -105,6 +110,7 @@ async function converseOpenAI(model, { system, prompt, tools, callTool }) {
     );
     answer.inputTokens += response.usage?.prompt_tokens ?? 0;
     answer.outputTokens += response.usage?.completion_tokens ?? 0;
+    budget?.charge((response.usage?.prompt_tokens ?? 0) + (response.usage?.completion_tokens ?? 0));
 
     const message = response.choices?.[0]?.message ?? {};
     answer.text = message.content ?? '';

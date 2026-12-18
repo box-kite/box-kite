@@ -1,9 +1,11 @@
 {
-  "schema": 1,
+  "schema": 2,
   "ranAt": null,
   "library": "2.4.2",
+  "revision": null,
   "taskCount": 33,
   "samples": 1,
+  "models": [],
   "scores": [],
   "results": []
 }

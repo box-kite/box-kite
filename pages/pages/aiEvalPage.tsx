@@ -59,20 +59,27 @@ export default function AiEvalPage() {
             <Box mb={4}>An answer passes only when every one of these is clean:</Box>
             <Ul pl={5} listStyle="decimal">
               <Li mb={2}>It is one file whose default export is a component.</Li>
-              <Li mb={2}>It type-checks against the library&rsquo;s sources, the way an app installing the package would.</Li>
-              <Li mb={2}>It renders on a server without throwing.</Li>
               <Li mb={2}>
-                The engine writes no <Mono>[box-kite]</Mono> verdict while it renders — a value no prop takes, an HTML attribute outside{' '}
-                <Mono>props</Mono>, or a number in a unit it almost certainly did not mean, such as <Mono>fontSize=&#123;4&#125;</Mono>.
-                These are the verdicts the MCP server&rsquo;s <Mono>check_styles</Mono> gives.
+                It type-checks against the package&rsquo;s public exports, the way an app installing the package would, and imports nothing
+                else.
+              </Li>
+              <Li mb={2}>
+                It renders on a server without throwing, in a sandboxed process with no network, no file writes and a time limit.
+              </Li>
+              <Li mb={2}>
+                It draws no style verdict: the MCP server&rsquo;s <Mono>check_styles</Mono> passes every prop it writes, and the engine,
+                with its development warnings switched on by the grader, writes no <Mono>[box-kite]</Mono> verdict while it renders — a
+                value no prop takes, an HTML attribute outside <Mono>props</Mono>, or a number in a unit it almost certainly did not mean,
+                such as <Mono>fontSize=&#123;4&#125;</Mono>.
               </Li>
               <Li mb={2}>
                 It breaks none of the rules a render cannot see: no <Mono>style</Mono> attribute, no <Mono>&lt;Box tag&gt;</Mono> for an
                 element that has a component, no <Mono>&lt;Box display=&quot;flex&quot;&gt;</Mono>.
               </Li>
               <Li>
-                It meets the task&rsquo;s own checks, each a pattern over the rendered HTML or the CSS the engine wrote — 16px of padding is{' '}
-                <Mono>padding:1rem</Mono> however it was spelled.
+                It meets the task&rsquo;s own checks: patterns over the rendered HTML and over the CSS of the element the task is about —
+                16px of padding is <Mono>padding:1rem</Mono> on every side, however it was spelled — and, where a task is about behaviour,
+                an interaction in a DOM: the menu opens with its commands, Save shows the toast, focus shows the tooltip.
               </Li>
             </Ul>
             <Box mt={4}>
@@ -92,8 +99,9 @@ export default function AiEvalPage() {
               <Link props={{ href: `${REPO_URL}/tree/main/eval` }} {...linkStyles}>
                 repository
               </Link>
-              , with a key for at least one provider. Without one it prints a notice and changes nothing, and the monthly workflow in{' '}
-              <Mono>eval/workflow.yml</Mono> runs it and proposes the new numbers as a pull request.
+              , with a key for each provider. Without one it prints a notice and changes nothing. Numbers are only published from a complete
+              run — every model, arm, task and sample — and the monthly workflow in <Mono>eval/workflow.yml</Mono> runs it and proposes them
+              as a pull request.
             </Box>
             <Code
               label="From a clone of the repository"
@@ -120,9 +128,15 @@ function Results({ results }: { results: EvalResults }) {
   return (
     <Box>
       <Box mb={4}>
-        Run on <Mono>{results.ranAt}</Mono> against <Mono>@box-kite/react {results.library}</Mono>: {results.taskCount} tasks,{' '}
-        {results.samples === 1 ? 'one answer' : `${results.samples} answers`} per task, model and arm. pass@1 is the share of answers that
-        passed every check on the first try.
+        Run on <Mono>{results.ranAt}</Mono> against <Mono>@box-kite/react {results.library}</Mono>
+        {results.revision ? (
+          <>
+            {' '}
+            at commit <Mono>{results.revision.slice(0, 7)}</Mono>
+          </>
+        ) : null}
+        : {results.taskCount} tasks, {results.samples === 1 ? 'one answer' : `${results.samples} answers`} per task, model and arm. pass@1
+        is the share of answers that passed every check on the first try.
       </Box>
       <Box overflowX="auto">
         <Table>

@@ -1,18 +1,57 @@
 /**
  * The eval's tasks: what an agent is asked to build, and what the finished file must do. Every check is a
- * pattern over the source, the server-rendered HTML or the CSS the engine wrote — no model judges anything.
- * A check passes on any reasonable way of meeting it (`p={4}` or `px={4} py={4}`), never on one spelling.
+ * pattern over the source, the server-rendered HTML, the CSS the engine wrote, or the CSS of one element (`element`,
+ * found by its text); an interaction clicks or focuses the rendered component in a DOM and looks at what happened.
+ * No model judges anything. A check passes on any reasonable way of meeting it (`p={4}` or `px={4} py={4}`).
  *
- * `traps` names the mistakes the task is there to catch; the page lists them beside the task.
+ * `traps` names the mistakes the task is there to catch; the page lists them beside the task. This module has no
+ * imports, because the grading sandbox loads it to run the interactions.
  */
 
-/** @typedef {{ in: 'source' | 'html' | 'css', match: RegExp, why: string, absent?: boolean }} Check */
-/** @typedef {{ id: string, title: string, area: string, prompt: string, traps: string[], checks: Check[] }} EvalTask */
+/** @typedef {{ in: 'source' | 'html' | 'css' | 'element', of?: string, match: RegExp | ((text: string) => boolean), why: string, absent?: boolean }} Check */
+/** @typedef {{ why: string, run: (page: object) => Promise<boolean> }} Interaction */
+/** @typedef {{ id: string, title: string, area: string, prompt: string, traps: string[], checks: Check[], interactions?: Interaction[] }} EvalTask */
 
 const imports = (entry, why) => ({ in: 'source', match: new RegExp(`from\\s+['"]@box-kite/react/components/${entry}['"]`), why });
 const css = (match, why) => ({ in: 'css', match, why });
 const html = (match, why) => ({ in: 'html', match, why });
 const noCss = (match, why) => ({ in: 'css', match, why, absent: true });
+/** A check on the CSS of the element whose text is `of`, so a rule written for another element cannot pass it. */
+const element = (of, match, why) => ({ in: 'element', of, match, why });
+
+/** The declarations in an element's CSS outside any at-rule, last one winning: `{ 'padding-inline': '1rem' }`. */
+function declarations(text) {
+  const plain = text.split('\n').filter((rule) => !rule.startsWith('@'));
+  const found = {};
+  for (const rule of plain) {
+    for (const [, name, value] of rule.matchAll(/([a-z-]+):([^;}]+)/g)) found[name] = value.replace(/!important$/, '').trim();
+  }
+  return found;
+}
+
+/** Whether every side of `property` (padding, margin) is `value`, however the sides were written. */
+const everySide = (property, value) => (text) => {
+  const found = declarations(text);
+  const side = (logical, physical, axis) =>
+    [`${property}-${physical}`, `${property}-${logical}`, `${property}-${axis}`, property].find((name) => name in found);
+  const sides = [
+    side('block-start', 'top', 'block'),
+    side('block-end', 'bottom', 'block'),
+    side('inline-start', 'left', 'inline'),
+    side('inline-end', 'right', 'inline'),
+  ];
+  return sides.every((name) => name && found[name] === value);
+};
+
+/** Whether the element transitions every one of `properties`: its own `transition-property`, or the base `all`. */
+const transitions =
+  (...properties) =>
+  (text) => {
+    const value = declarations(text)['transition-property'];
+    if (value === undefined) return true;
+    const listed = value.split(',').map((name) => name.trim());
+    return listed.includes('all') || properties.every((alternatives) => alternatives.some((name) => listed.includes(name)));
+  };
 
 /** @type {EvalTask[]} */
 const tasks = [
@@ -24,10 +63,16 @@ const tasks = [
       'Build a card: 16px of padding on every side, 8px rounded corners, a 1px light gray border and a white background. Inside it, the text "Monthly report".',
     traps: ['spacing ÷4', 'borderRadius ÷4', 'border width in px'],
     checks: [
-      css(/padding[a-z-]*:1rem/, '16px of padding is 1rem'),
-      css(/border-radius:0\.5rem/, '8px corners are 0.5rem'),
-      css(/border[a-z-]*-width:1px/, 'a 1px border'),
       html(/Monthly report/, 'renders the text'),
+      element('Monthly report', everySide('padding', '1rem'), '16px of padding, 1rem, on every side of the card'),
+      element('Monthly report', /border-radius:0\.5rem/, 'the card’s corners are 0.5rem'),
+      element('Monthly report', /(^|[{;])border-width:1px/m, 'a 1px border all round the card'),
+      element(
+        'Monthly report',
+        /border-color:var\(--(gray|slate|zinc|neutral|stone|base)-(50|100|200|300)\b/,
+        'the card’s border is a light gray',
+      ),
+      element('Monthly report', /background-color:var\(--white\b/, 'the card’s background is white'),
     ],
   },
   {
@@ -218,6 +263,18 @@ const tasks = [
       html(/<button[^>]*aria-label="Copy link"/, 'the button is named'),
       html(/<svg/, 'the icon is drawn'),
     ],
+    interactions: [
+      {
+        why: 'focusing the button shows the "Copy link" tooltip, which describes it',
+        run: async (page) => {
+          const button = page.get('button', 'Copy link');
+          if (!button) return false;
+          await page.focus(button);
+          const tooltip = page.all('tooltip').find((candidate) => /Copy link/.test(candidate.textContent));
+          return Boolean(tooltip?.id) && (button.getAttribute('aria-describedby') ?? '').split(/\s+/).includes(tooltip.id);
+        },
+      },
+    ],
   },
   {
     id: 'filters-popover',
@@ -238,6 +295,18 @@ const tasks = [
     prompt: 'Build an "Actions" menu button with three commands: "Edit", "Duplicate" and "Delete".',
     traps: ['Menu with Menu.Item'],
     checks: [imports('menu', 'uses Box Kite’s Menu'), html(/aria-haspopup="menu"/, 'a menu button'), html(/Actions/, 'labelled Actions')],
+    interactions: [
+      {
+        why: 'pressing Actions opens a menu of Edit, Duplicate and Delete',
+        run: async (page) => {
+          const trigger = page.get('button', 'Actions');
+          if (!trigger) return false;
+          await page.click(trigger);
+          const items = page.all('menuitem').map(page.nameOf);
+          return ['Edit', 'Duplicate', 'Delete'].every((name) => items.includes(name));
+        },
+      },
+    ],
   },
   {
     id: 'settings-tabs',
@@ -276,6 +345,20 @@ const tasks = [
       imports('toaster', 'uses Box Kite’s toaster'),
       { in: 'source', match: /<Toaster\b/, why: 'mounts a Toaster' },
       { in: 'source', match: /toast\.success\(/, why: 'sends a success toast' },
+    ],
+    interactions: [
+      {
+        why: 'pressing Save shows a "Saved" toast in a live region',
+        run: async (page) => {
+          const save = page.get('button', 'Save');
+          if (!save) return false;
+          const announced = () => [...page.document.querySelectorAll('[aria-live]')].some((region) => /\bSaved\b/.test(region.textContent));
+          if (announced()) return false;
+          await page.click(save);
+          await page.settle(100);
+          return announced();
+        },
+      },
     ],
   },
   {
@@ -397,7 +480,16 @@ const tasks = [
     area: 'Motion',
     prompt: 'Build a notice "Changes saved" that fades in and slides up slightly when it first appears, using CSS only.',
     traps: ['startingStyle', 'no animation library'],
-    checks: [css(/@starting-style|@keyframes/, 'an entrance in CSS'), html(/Changes saved/, 'the text')],
+    checks: [
+      html(/Changes saved/, 'the text'),
+      element('Changes saved', /@starting-style\{[^\n]*opacity:0(?![.\d])/, 'it starts transparent (@starting-style)'),
+      element('Changes saved', /@starting-style\{[^\n]*(translate|--boxTranslateY|transform)/, 'it starts moved down (@starting-style)'),
+      element(
+        'Changes saved',
+        transitions(['opacity'], ['translate', 'transform']),
+        'it transitions both the opacity and the translation, so it fades and slides',
+      ),
+    ],
   },
   {
     id: 'lucide-icon',

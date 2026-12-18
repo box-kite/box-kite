@@ -7,7 +7,7 @@ export default function CopyLinkButton() {
   return (
     <Tooltip content="Copy link">
       {(trigger) => (
-        <Button {...trigger} variant="square" props={{ 'aria-label': 'Copy link' }}>
+        <Button {...trigger} variant="square" props={{ ...trigger.props, 'aria-label': 'Copy link' }}>
           <Icon size={4}>
             <Copy />
           </Icon>

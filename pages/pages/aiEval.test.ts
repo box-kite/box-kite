@@ -15,11 +15,13 @@ const score = (model: string, arm: 'bare' | 'skill' | 'mcp', passAt1: number) =>
 });
 
 const sample: EvalResults = {
-  schema: 1,
+  schema: 2,
   ranAt: '2026-12-17',
   library: '2.4.2',
+  revision: 'abc1234',
   taskCount: 2,
   samples: 1,
+  models: ['anthropic:a', 'anthropic:b'],
   scores: [score('a', 'bare', 0.5), score('a', 'mcp', 1), score('b', 'skill', 0)],
   results: [
     { task: 'card-spacing', provider: 'anthropic', model: 'a', arm: 'bare', sample: 0, pass: true, failures: [] },
@@ -29,7 +31,7 @@ const sample: EvalResults = {
 
 describe('the AI eval page model', () => {
   it('reads the committed results, which describe every task the harness has', () => {
-    expect(evalResults.schema).toBe(1);
+    expect(evalResults.schema).toBe(2);
     expect(evalResults.taskCount).toBe(tasks.length);
     expect(ARMS.map((arm) => arm.id)).toEqual(['bare', 'skill', 'mcp']);
   });

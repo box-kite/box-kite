@@ -33,16 +33,21 @@ export interface EvalResult {
   arm: ArmId;
   sample: number;
   pass: boolean;
-  failures: { kind: FailureKind; message: string }[];
+  /** `code` and `message` are the grader's own fixed words, never what a compiler or an answer said. */
+  failures: { kind: FailureKind; code: string; message: string }[];
 }
 
 export interface EvalResults {
-  schema: 1;
+  schema: 2;
   /** `null` until the first run is committed. */
   ranAt: string | null;
+  /** The library version and the commit the answers were generated and graded at. */
   library: string;
+  revision: string | null;
   taskCount: number;
   samples: number;
+  /** Every `provider:model` the run asked; a run is only published when each answered every task in every arm. */
+  models: string[];
   scores: EvalScore[];
   results: EvalResult[];
 }
